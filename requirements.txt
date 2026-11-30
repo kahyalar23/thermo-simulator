@@ -1,5 +1,4 @@
 numpy>=1.24
-scipy>=1.10
 matplotlib>=3.6
-coolprop>=6.5
+CoolProp>=6.5
 pytest>=7.0

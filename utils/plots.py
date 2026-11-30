@@ -1,132 +1,82 @@
-import numpy as np
+"""T-s, P-v and comparison plots built from each cycle's real process paths."""
+from __future__ import annotations
+
 import matplotlib.pyplot as plt
+import numpy as np
 
-from cycles.carnot import CarnotCycle
-from cycles.brayton import BraytonCycle
-from cycles.rankine import RankineCycle
+COLORS = ["#c8102e", "#1a73e8", "#e37400", "#188038", "#7b1fa2", "#00838f"]
 
 
-def plot_ts_diagram(cycle, title=None, save_path=None):
-    if title is None:
-        title = f"{type(cycle).__name__} - T-s Diagram"
+def _dome(cycle):
+    return cycle.saturation_dome() if hasattr(cycle, "saturation_dome") else None
 
+
+def _finish(fig, ax, title, xlabel, ylabel, save_path, show):
+    ax.set_title(title, fontsize=13, fontweight="bold")
+    ax.set_xlabel(xlabel)
+    ax.set_ylabel(ylabel)
+    ax.grid(alpha=0.3)
+    ax.legend(fontsize=8, loc="best")
+    fig.tight_layout()
+    if save_path:
+        fig.savefig(save_path, dpi=150)
+    if show:
+        plt.show()
+    plt.close(fig)
+    return fig
+
+
+def plot_ts_diagram(cycle, title=None, save_path=None, show=False):
     fig, ax = plt.subplots(figsize=(8, 6))
-
-    if isinstance(cycle, CarnotCycle):
-        T_H, T_C = cycle.T_H, cycle.T_C
-        s1 = cycle.states["1"]["s"]
-        s2 = cycle.states["2"]["s"]
-        s3 = cycle.states["3"]["s"]
-        s4 = cycle.states["4"]["s"]
-        s_min = min(s1, s2, s3, s4) - 0.5
-        s_max = max(s1, s2, s3, s4) + 0.5
-
-        ax.plot([s1, s2], [T_H, T_H], "b-", lw=2, label="1-2: Isothermal Heat Add.")
-        ax.plot([s2, s3], [T_H, T_C], "r-", lw=2, label="2-3: Isentropic Expansion")
-        ax.plot([s3, s4], [T_C, T_C], "b-", lw=2, label="3-4: Isothermal Heat Rej.")
-        ax.plot([s4, s1], [T_C, T_H], "r-", lw=2, label="4-1: Isentropic Compression")
-        ax.fill_between([s4, s3, s2, s1], [T_C, T_C, T_H, T_H], alpha=0.15, color="orange")
-        ax.set_xlim(s_min, s_max)
-
-    elif isinstance(cycle, BraytonCycle):
-        s1 = cycle.states["1"]["s"]
-        s2 = cycle.states["2"]["s"]
-        s3 = cycle.states["3"]["s"]
-        s4 = cycle.states["4"]["s"]
-
-        ax.plot([s1, s2], [cycle.T_1, cycle.T_2], "b-", lw=2, label="1-2: Isentropic Comp.")
-        ax.plot([s2, s3], [cycle.T_2, cycle.T_3], "r-", lw=2, label="2-3: Const-P Heat Add.")
-        ax.plot([s3, s4], [cycle.T_3, cycle.T_4], "b-", lw=2, label="3-4: Isentropic Exp.")
-        ax.plot([s4, s1], [cycle.T_4, cycle.T_1], "r-", lw=2, label="4-1: Const-P Heat Rej.")
-        ax.fill_between([s4, s3, s2, s1], [cycle.T_4, cycle.T_3, cycle.T_2, cycle.T_1], alpha=0.15, color="orange")
-
-    elif isinstance(cycle, RankineCycle):
-        s1 = cycle.states["1"]["s"]
-        s2 = cycle.states["2"]["s"]
-        s3 = cycle.states["3"]["s"]
-        s4 = cycle.states["4"]["s"]
-
-        ax.plot([s1, s2], [cycle.states["1"]["T"], cycle.states["2"]["T"]], "b-", lw=2, label="1-2: Pump")
-        ax.plot([s2, s3], [cycle.states["2"]["T"], cycle.states["3"]["T"]], "r-", lw=2, label="2-3: Boiler")
-        ax.plot([s3, s4], [cycle.states["3"]["T"], cycle.states["4"]["T"]], "b-", lw=2, label="3-4: Turbine")
-        ax.plot([s4, s1], [cycle.states["4"]["T"], cycle.states["1"]["T"]], "r-", lw=2, label="4-1: Condenser")
-        ax.fill_between([s4, s3, s2, s1], [cycle.states["4"]["T"], cycle.states["3"]["T"], cycle.states["2"]["T"], cycle.states["1"]["T"]], alpha=0.15, color="orange")
-
-    else:
-        ax.text(0.5, 0.5, "Invalid cycle", transform=ax.transAxes, ha="center")
-
-    ax.set_xlabel("Entropy (kJ/(kg*K))", fontsize=12)
-    ax.set_ylabel("Temperature (K)", fontsize=12)
-    ax.set_title(title, fontsize=14, fontweight="bold")
-    ax.legend(loc="best", fontsize=9)
-    ax.grid(True, alpha=0.3)
-    ax.tick_params(labelsize=10)
-
-    if save_path:
-        plt.savefig(save_path, dpi=150, bbox_inches="tight")
-    plt.close()
+    dome = _dome(cycle)
+    if dome is not None:
+        ax.plot(dome["s"], dome["T"] - 273.15, color="#888", lw=1, ls="--", label="Saturation dome")
+    for i, (label, p) in enumerate(cycle.processes):
+        ax.plot(p["s"], p["T"] - 273.15, color=COLORS[i % len(COLORS)], lw=2.2, label=label)
+    s_all = np.concatenate([p["s"] for _, p in cycle.processes])
+    T_all = np.concatenate([p["T"] for _, p in cycle.processes]) - 273.15
+    ax.fill(s_all, T_all, color="orange", alpha=0.12, label=f"Net work  (η = {cycle.eta_th:.1%})")
+    for k, st in cycle.states.items():
+        ax.plot(st["s"], st["T_C"], "ko", ms=4)
+        ax.annotate(k, (st["s"], st["T_C"]), textcoords="offset points", xytext=(6, 4), fontsize=10, fontweight="bold")
+    return _finish(fig, ax, title or f"{type(cycle).__name__}: T-s diagram", "Entropy s [kJ/(kg·K)]",
+                   "Temperature T [°C]", save_path, show)
 
 
-def plot_pv_diagram(cycle, title=None, save_path=None):
-    if title is None:
-        title = f"{type(cycle).__name__} - P-v Diagram"
-
+def plot_pv_diagram(cycle, title=None, save_path=None, show=False):
     fig, ax = plt.subplots(figsize=(8, 6))
-    ax.text(0.5, 0.5, "P-v Diagram\n(TODO: Phase curve)", transform=ax.transAxes, ha="center", fontsize=14)
-    ax.set_xlabel("Specific Volume (m3/kg)", fontsize=12)
-    ax.set_ylabel("Pressure (MPa)", fontsize=12)
-    ax.set_title(title, fontsize=14, fontweight="bold")
-    ax.grid(True, alpha=0.3)
-    ax.tick_params(labelsize=10)
+    dome = _dome(cycle)
+    if dome is not None:
+        ax.plot(dome["v"], dome["P"], color="#888", lw=1, ls="--", label="Saturation dome")
+    for i, (label, p) in enumerate(cycle.processes):
+        ax.plot(p["v"], p["P"], color=COLORS[i % len(COLORS)], lw=2.2, label=label)
+    for k, st in cycle.states.items():
+        ax.plot(st["v"], st["P"], "ko", ms=4)
+        ax.annotate(k, (st["v"], st["P"]), textcoords="offset points", xytext=(6, 4), fontsize=10, fontweight="bold")
+    ax.set_xscale("log")
+    ax.set_yscale("log")
+    return _finish(fig, ax, title or f"{type(cycle).__name__}: P-v diagram", "Specific volume v [m³/kg]",
+                   "Pressure P [MPa]", save_path, show)
 
+
+def plot_cycle_comparison(cycles, titles=None, save_path=None, show=False):
+    titles = titles or [type(c).__name__ for c in cycles]
+    fig, (a1, a2) = plt.subplots(1, 2, figsize=(11, 4.2))
+    eta = [c.eta_th * 100 for c in cycles]
+    wnet = [c.results["w_net"] for c in cycles]
+    a1.bar(titles, eta, color=COLORS[:len(cycles)])
+    a1.set_ylabel("Thermal efficiency [%]")
+    for i, v in enumerate(eta):
+        a1.text(i, v + 0.5, f"{v:.1f}%", ha="center")
+    a2.bar(titles, wnet, color=COLORS[:len(cycles)])
+    a2.set_ylabel("Net work [kJ/kg]")
+    for a in (a1, a2):
+        a.grid(axis="y", alpha=0.3)
+    fig.suptitle("Cycle comparison", fontweight="bold")
+    fig.tight_layout()
     if save_path:
-        plt.savefig(save_path, dpi=150, bbox_inches="tight")
-    plt.close()
-
-
-def plot_cycle_comparison(cycles, titles=None, save_path=None):
-    if titles is None:
-        titles = [type(c).__name__ for c in cycles]
-
-    n = len(cycles)
-    fig, axes = plt.subplots(1, n, figsize=(7 * n, 5))
-    if n == 1:
-        axes = [axes]
-
-    for ax, cycle, t in zip(axes, cycles, titles):
-        if isinstance(cycle, CarnotCycle):
-            T_H, T_C = cycle.T_H, cycle.T_C
-            s1, s2, s3, s4 = (cycle.states[k]["s"] for k in ["1", "2", "3", "4"])
-            ax.plot([s1, s2], [T_H, T_H], "b-", lw=2)
-            ax.plot([s2, s3], [T_H, T_C], "r-", lw=2)
-            ax.plot([s3, s4], [T_C, T_C], "b-", lw=2)
-            ax.plot([s4, s1], [T_C, T_H], "r-", lw=2)
-            ax.fill_between([s4, s3, s2, s1], [T_C, T_C, T_H, T_H], alpha=0.15, color="orange")
-            ax.set_title(f"{t}\neta={cycle.eta_th*100:.1f}%", fontsize=11)
-        elif isinstance(cycle, BraytonCycle):
-            s1, s2, s3, s4 = (cycle.states[k]["s"] for k in ["1", "2", "3", "4"])
-            ax.plot([s1, s2], [cycle.T_1, cycle.T_2], "b-", lw=2)
-            ax.plot([s2, s3], [cycle.T_2, cycle.T_3], "r-", lw=2)
-            ax.plot([s3, s4], [cycle.T_3, cycle.T_4], "b-", lw=2)
-            ax.plot([s4, s1], [cycle.T_4, cycle.T_1], "r-", lw=2)
-            ax.fill_between([s4, s3, s2, s1], [cycle.T_4, cycle.T_3, cycle.T_2, cycle.T_1], alpha=0.15, color="orange")
-            ax.set_title(f"{t}\neta={cycle.eta_th*100:.1f}%", fontsize=11)
-        elif isinstance(cycle, RankineCycle):
-            s1, s2, s3, s4 = (cycle.states[k]["s"] for k in ["1", "2", "3", "4"])
-            ax.plot([s1, s2], [cycle.states["1"]["T"], cycle.states["2"]["T"]], "b-", lw=2)
-            ax.plot([s2, s3], [cycle.states["2"]["T"], cycle.states["3"]["T"]], "r-", lw=2)
-            ax.plot([s3, s4], [cycle.states["3"]["T"], cycle.states["4"]["T"]], "b-", lw=2)
-            ax.plot([s4, s1], [cycle.states["4"]["T"], cycle.states["1"]["T"]], "r-", lw=2)
-            ax.fill_between([s4, s3, s2, s1], [cycle.states["4"]["T"], cycle.states["3"]["T"], cycle.states["2"]["T"], cycle.states["1"]["T"]], alpha=0.15, color="orange")
-            ax.set_title(f"{t}\neta={cycle.eta_th*100:.1f}%", fontsize=11)
-
-        ax.set_xlabel("Entropy (kJ/(kg*K))")
-        ax.set_ylabel("Temperature (K)")
-        ax.grid(True, alpha=0.3)
-        ax.tick_params(labelsize=9)
-
-    plt.suptitle("Thermodynamic Cycle Comparison", fontsize=16, fontweight="bold")
-    plt.tight_layout()
-    if save_path:
-        plt.savefig(save_path, dpi=150, bbox_inches="tight")
-    plt.close()
+        fig.savefig(save_path, dpi=150)
+    if show:
+        plt.show()
+    plt.close(fig)
+    return fig

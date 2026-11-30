@@ -1,109 +1,84 @@
+"""Carnot cycle with an ideal gas in a piston-cylinder (closed system)."""
+from __future__ import annotations
+
 import numpy as np
-from CoolProp.CoolProp import PropsSI
+
+from .gas import get_gas, isotherm, line
 
 
 class CarnotCycle:
     """
-    Carnot Cycle: Ideal reversible cycle between two thermal reservoirs.
-    Çalışma sıcaklığı: Argon (iyi gaz davranışı)
-    Sabit özellikli ideal gaz yaklaşımı ile hesaplanır.
-    Steps:
-      1→2: Isothermal heat addition at T_H (expansion)
-      2→3: Isentropic expansion (T_H → T_C)
-      3→4: Isothermal heat rejection at T_C (compression)
-      4→1: Isentropic compression (T_C → T_H)
+    1→2  isothermal expansion at T_H (heat in)
+    2→3  isentropic expansion  T_H → T_C
+    3→4  isothermal compression at T_C (heat out)
+    4→1  isentropic compression T_C → T_H
+
+    p_max is the pressure at state 1 (highest), p_min at state 3 (lowest), both in MPa.
     """
 
-    def __init__(self, T_hot_K, T_cold_K, working_fluid="argon", p_min=0.1, p_max=10.0):
-        self.T_H = T_hot_K
-        self.T_C = T_cold_K
+    def __init__(self, T_hot_K, T_cold_K, working_fluid="air", p_min=0.1, p_max=10.0):
+        self.T_H, self.T_C = float(T_hot_K), float(T_cold_K)
         self.fluid = working_fluid
-        self.p_min = p_min
-        self.p_max = p_max
+        self.gas = get_gas(working_fluid)
+        self.p_min, self.p_max = float(p_min), float(p_max)
         self._validate()
         self._calculate()
 
     def _validate(self):
-        if self.T_H <= self.T_C:
-            raise ValueError(f"T_hot ({self.T_H} K) must be > T_cold ({self.T_C} K)")
         if self.T_C <= 0:
             raise ValueError("T_cold must be > 0 K")
+        if self.T_H <= self.T_C:
+            raise ValueError(f"T_hot ({self.T_H} K) must be > T_cold ({self.T_C} K)")
+        if not 0 < self.p_min < self.p_max:
+            raise ValueError("Need 0 < p_min < p_max")
 
     def _calculate(self):
-        self.eta_th = 1.0 - self.T_C / self.T_H
-
-        R = PropsSI("GAS_CONSTANT", self.fluid) / 39.948
-        cp = 0.5203 if self.fluid == "argon" else 0.718
-        cv = cp - R
-        gamma = cp / cv
-
-        p1 = self.p_max
-        p2 = self.p_min
-        p3 = self.p_min
-        p4 = self.p_max
-
-        T1 = self.T_H
-        T2 = self.T_H
-        T3 = self.T_C
-        T4 = self.T_C
-
-        s1 = 0.0
-        s2 = s1 + R * np.log(p1 / p2)
-        s3 = s2
-        s4 = s3 + R * np.log(p3 / p4)
-
-        h1 = cp * T1
-        h2 = cp * T2
-        h3 = cp * T3
-        h4 = cp * T4
-
-        q_in = self.T_H * (s2 - s1)
-        q_out = self.T_C * (s3 - s4)
-        w_net = q_in - q_out
-        w_comp = h4 - h3
-        w_turb = h1 - h2
-
-        self.cp = cp
-        self.R = R
-
+        g = self.gas
+        ratio = (self.T_H / self.T_C) ** (g.k / (g.k - 1))  # isentropic pressure ratio
+        p1, p3 = self.p_max, self.p_min
+        p2, p4 = p3 * ratio, p1 / ratio
+        if p2 >= p1:
+            raise ValueError(f"p_max/p_min = {p1 / p3:.2f} is too small for T_H/T_C = {self.T_H / self.T_C:.2f}; "
+                             f"it must exceed {ratio:.2f} so the isothermal processes have positive length.")
+        T_H, T_C = self.T_H, self.T_C
         self.states = {
-            "1": {"T": T1, "P": p1, "s": s1, "h": h1, "phase": "gas"},
-            "2": {"T": T2, "P": p2, "s": s2, "h": h2, "phase": "gas"},
-            "3": {"T": T3, "P": p3, "s": s3, "h": h3, "phase": "gas"},
-            "4": {"T": T4, "P": p4, "s": s4, "h": h4, "phase": "gas"},
+            "1": g.state(T_H, p1, phase="gas"), "2": g.state(T_H, p2, phase="gas"),
+            "3": g.state(T_C, p3, phase="gas"), "4": g.state(T_C, p4, phase="gas"),
         }
+        q_in = g.R * T_H * np.log(p1 / p2)
+        q_out = g.R * T_C * np.log(p4 / p3)
+        w_expansion = q_in + g.cv * (T_H - T_C)       # 1→2 + 2→3 boundary work out
+        w_compression = q_out + g.cv * (T_H - T_C)    # 3→4 + 4→1 boundary work in
+        self.eta_th = 1.0 - T_C / T_H
         self.results = {
-            "q_in": q_in,
-            "q_out": q_out,
-            "w_net": w_net,
-            "w_turb": w_turb,
-            "w_comp": w_comp,
-            "eta_th": self.eta_th,
-            "T_H": self.T_H,
-            "T_C": self.T_C,
+            "q_in": q_in, "q_out": q_out, "w_net": q_in - q_out,
+            "w_turb": w_expansion, "w_comp": w_compression,  # kept names: expansion / compression work
+            "eta_th": self.eta_th, "T_H": T_H, "T_C": T_C,
         }
+        s = self.states
+        self.processes = [
+            ("1→2 isothermal heat addition", isotherm(g, T_H, p1, p2)),
+            ("2→3 isentropic expansion", line(g, s["2"], s["3"])),
+            ("3→4 isothermal heat rejection", isotherm(g, T_C, p3, p4)),
+            ("4→1 isentropic compression", line(g, s["4"], s["1"])),
+        ]
 
     def print_results(self):
         r = self.results
-        print("=" * 55)
-        print("         CARNOT CYCLE RESULTS")
-        print("=" * 55)
-        print(f"  Hot Source Temp      : {r['T_H']:.1f} K")
-        print(f"  Cold Sink Temp       : {r['T_C']:.1f} K")
-        print(f"  Thermal Efficiency   : {r['eta_th']*100:.2f} %")
-        print(f"  q_in (heat input)    : {r['q_in']:.2f} kJ/kg")
-        print(f"  q_out (heat output)  : {r['q_out']:.2f} kJ/kg")
-        print(f"  W_net (net work)     : {r['w_net']:.2f} kJ/kg")
-        print(f"  W_turbine            : {r['w_turb']:.2f} kJ/kg")
-        print(f"  W_compressor         : {r['w_comp']:.2f} kJ/kg")
-        print(f"  Working Fluid        : {self.fluid}")
-        print("-" * 55)
-        for i in ["1", "2", "3", "4"]:
-            s = self.states[i]
-            print(f"  State {i}: T={s['T']:.1f} K, P={s['P']:.4f} MPa, s={s['s']:.4f} kJ/(kg*K), h={s['h']:.4f} kJ/kg")
-        print("=" * 55)
+        print("=" * 60)
+        print("  CARNOT CYCLE  (ideal gas: %s, k = %.3f)" % (self.fluid, self.gas.k))
+        print("=" * 60)
+        print(f"  T_H / T_C              : {r['T_H']:.1f} K / {r['T_C']:.1f} K")
+        print(f"  Thermal efficiency     : {r['eta_th'] * 100:.2f} %")
+        print(f"  q_in / q_out           : {r['q_in']:.2f} / {r['q_out']:.2f} kJ/kg")
+        print(f"  Expansion / compression: {r['w_turb']:.2f} / {r['w_comp']:.2f} kJ/kg")
+        print(f"  Net work               : {r['w_net']:.2f} kJ/kg")
+        _print_states(self.states)
 
-    def get_t_s_data(self, n_points=200):
-        s_vals = np.linspace(self.states["4"]["s"] - 2, self.states["1"]["s"] + 2, n_points)
-        t_carnot = np.where(s_vals > self.states["1"]["s"], self.T_H, self.T_C)
-        return s_vals, t_carnot
+
+def _print_states(states):
+    print("-" * 60)
+    print("  State    T [K]    P [MPa]    v [m3/kg]   s [kJ/kgK]   h [kJ/kg]")
+    for k, s in states.items():
+        print(f"  {k:>5} {s['T']:8.1f} {s['P']:10.4f} {s['v']:12.5f} {s['s']:11.4f} {s['h']:11.2f}  {s.get('phase', '')}")
+    print("=" * 60)
